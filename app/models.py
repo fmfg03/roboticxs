@@ -293,3 +293,81 @@ class FileRetrievalEnablementRequest(Base):
     reason_code = Column(Text, nullable=False, default="FILE_RETRIEVAL_DISABLED_BY_POLICY")
     created_at = Column(DateTime(timezone=True), default=now_utc, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=now_utc, nullable=False)
+
+
+class ProjectContext(Base):
+    __tablename__ = "project_contexts"
+    __table_args__ = (UniqueConstraint("user_id", "robot_id", "context_key"),)
+
+    id = Column(Text, primary_key=True, default=generate_id)
+    user_id = Column(Text, index=True, nullable=False)
+    robot_id = Column(Text, index=True, nullable=False)
+    context_key = Column(Text, nullable=False)
+    version = Column(Integer, default=0, nullable=False)
+    next_revision = Column(Integer, default=1, nullable=False)
+    active_revision_id = Column(Text, nullable=True)
+
+
+class ProjectContextRevision(Base):
+    __tablename__ = "project_context_revisions"
+    __table_args__ = (
+        UniqueConstraint("context_id", "packet_sha256"),
+        UniqueConstraint("context_id", "revision_number"),
+    )
+
+    id = Column(Text, primary_key=True, default=generate_id)
+    context_id = Column(Text, index=True, nullable=False)
+    proposal_id = Column(Text, unique=True, nullable=False)
+    memory_id = Column(Text, unique=True, nullable=True)
+    revision_number = Column(Integer, nullable=False)
+    base_version = Column(Integer, nullable=False)
+    packet_json = Column(Text, nullable=False)
+    packet_sha256 = Column(Text, nullable=False)
+    status = Column(Text, default="PENDING", nullable=False)
+    approved_by = Column(Text, nullable=True)
+    approval_ref = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=now_utc, nullable=False)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class ProjectContextReadGrant(Base):
+    __tablename__ = "project_context_read_grants"
+
+    id = Column(Text, primary_key=True, default=generate_id)
+    context_id = Column(Text, index=True, nullable=False)
+    revision_id = Column(Text, nullable=False)
+    packet_sha256 = Column(Text, nullable=False)
+    user_id = Column(Text, index=True, nullable=False)
+    robot_id = Column(Text, index=True, nullable=False)
+    issuer = Column(Text, nullable=False)
+    subject_fingerprint = Column(Text, nullable=False)
+    client_id = Column(Text, nullable=False)
+    expires_at = Column(Integer, nullable=False)
+    revoked_at = Column(Integer, nullable=True)
+    approval_ref = Column(Text, nullable=False)
+
+
+class ProjectContextAuditEvent(Base):
+    __tablename__ = "project_context_audit_events"
+    __table_args__ = (UniqueConstraint("scope_fingerprint", "operation_id"),)
+
+    id = Column(Text, primary_key=True, default=generate_id)
+    scope_fingerprint = Column(Text, nullable=False)
+    operation_id = Column(Text, nullable=False)
+    operation = Column(Text, nullable=False)
+    request_sha256 = Column(Text, nullable=False)
+    context_id = Column(Text, nullable=True)
+    revision_id = Column(Text, nullable=True)
+    actor_fingerprint = Column(Text, nullable=False)
+    session_fingerprint = Column(Text, nullable=True)
+    result_json = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=now_utc, nullable=False)
+
+
+class ProjectContextWithdrawnSource(Base):
+    __tablename__ = "project_context_withdrawn_sources"
+
+    user_id = Column(Text, primary_key=True)
+    robot_id = Column(Text, primary_key=True)
+    source_id = Column(Text, primary_key=True)
+    withdrawn_at = Column(Integer, nullable=False)

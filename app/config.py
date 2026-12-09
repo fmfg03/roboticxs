@@ -25,8 +25,22 @@ class Settings:
     helper_interview_model: str = "gpt-5.6-luna"
     helper_interview_timeout_seconds: float = 12.0
     openai_api_key: str | None = None
+    project_context_socket: str | None = None
+    project_context_binding: str | None = None
+    project_context_peer_uid: int | None = None
+    project_context_socket_gid: int | None = None
+    project_context_daily_access: bool = False
+    project_context_peer_cgroup: str | None = None
 
     def __post_init__(self) -> None:
+        context_values = (self.project_context_socket, self.project_context_binding, self.project_context_peer_uid)
+        if self.project_context_daily_access or any(value is not None for value in (*context_values, self.project_context_socket_gid)):
+            if any(value is None for value in context_values):
+                raise ValueError("Project context requires socket, binding and peer UID together")
+            if type(self.project_context_peer_uid) is not int or self.project_context_peer_uid < 0:
+                raise ValueError("Invalid project context peer UID")
+        if self.project_context_daily_access and not self.project_context_peer_cgroup:
+            raise ValueError("Daily memory requires the gateway service cgroup")
         self.telegram_allowed_user_ids = frozenset(
             user_id
             for user_id in self.telegram_allowed_user_ids
@@ -106,6 +120,12 @@ def _read_positive_int_env(name: str, default: int) -> int:
 
 def get_settings() -> Settings:
     return Settings(
+        project_context_socket=os.getenv("ROBOTICXS_CONTEXT_SOCKET") or None,
+        project_context_binding=os.getenv("ROBOTICXS_CONTEXT_BINDING") or None,
+        project_context_peer_uid=_read_optional_int_env("ROBOTICXS_CONTEXT_PEER_UID"),
+        project_context_socket_gid=_read_optional_int_env("ROBOTICXS_CONTEXT_SOCKET_GID"),
+        project_context_daily_access=_read_bool_env("ROBOTICXS_CONTEXT_DAILY_ACCESS", False),
+        project_context_peer_cgroup=os.getenv("ROBOTICXS_CONTEXT_PEER_CGROUP") or None,
         database_url=os.getenv("DATABASE_URL", "sqlite:////tmp/roboticxs.db"),
         default_provider=os.getenv("ROBOTICXS_PROVIDER", "openai"),
         default_model=os.getenv("ROBOTICXS_MODEL", "gpt-4o-mini-or-equivalent"),

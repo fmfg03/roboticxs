@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from starlette.concurrency import run_in_threadpool
 
 from app.config import get_settings
 from app.caregiver_telegram_mvp import (
@@ -34,9 +37,31 @@ def create_app() -> FastAPI:
     with db.session() as session:
         seed_skill_manifest(session)
 
-    app = FastAPI(title="Roboticxs Stage 1")
+    @asynccontextmanager
+    async def lifespan(application):
+        listener = None
+        if settings.project_context_socket is not None:
+            from app.project_context_socket import ContextSocketServer
+            listener = ContextSocketServer(
+                settings.database_url, settings.project_context_binding,
+                settings.project_context_socket, settings.project_context_peer_uid,
+                socket_gid=settings.project_context_socket_gid,
+                daily_access=settings.project_context_daily_access,
+                peer_cgroup=settings.project_context_peer_cgroup,
+            )
+            await run_in_threadpool(listener.start)
+        application.state.project_context_server = listener
+        try:
+            yield
+        finally:
+            if listener is not None:
+                await run_in_threadpool(listener.close)
+            application.state.project_context_server = None
+
+    app = FastAPI(title="Roboticxs Stage 1", lifespan=lifespan)
     app.state.settings = settings
     app.state.db = db
+    app.state.project_context_server = None
 
     @app.get("/health", response_model=HealthResponse)
     async def health() -> dict[str, str]:

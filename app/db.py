@@ -15,7 +15,8 @@ class Database:
         self.SessionLocal = sessionmaker(bind=self.engine, autoflush=False, autocommit=False, future=True)
 
     def create_tables(self) -> None:
-        Base.metadata.create_all(self.engine)
+        default_tables = [table for table in Base.metadata.sorted_tables if not table.name.startswith("project_context")]
+        Base.metadata.create_all(self.engine, tables=default_tables)
 
     @contextmanager
     def session(self) -> Session:
