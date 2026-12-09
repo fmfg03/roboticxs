@@ -8,7 +8,8 @@ from app.document_control import list_active_document_tasks
 from app.file_intake_control import list_active_file_intakes, list_file_retrieval_enablement_requests
 from app.flow_runtime import build_flow_response, create_task_and_run, persist_route_and_token, persist_safety_decision
 from app.memory_control import list_active_memories
-from app.models import ProposedMemory, Task, TaskRun
+from app.memory_service import list_pending_proposals
+from app.models import Task, TaskRun
 from app.reply_composer import compose_robot_folder_empty_reply, compose_robot_folder_reply
 from app.safety import evaluate_safety
 
@@ -100,15 +101,9 @@ def collect_robot_folder_state(*, context, current_task_id: str) -> RobotFolderS
         )
         .order_by(desc(TaskRun.created_at))
     ).all()
-    pending_memories = context.session.scalars(
-        select(ProposedMemory)
-        .where(
-            ProposedMemory.user_id == context.user.id,
-            ProposedMemory.robot_id == context.robot.id,
-            ProposedMemory.status == "PENDING",
-        )
-        .order_by(desc(ProposedMemory.created_at))
-    ).all()
+    pending_memories = list_pending_proposals(
+        session=context.session, user_id=context.user.id, robot_id=context.robot.id,
+    )
     return RobotFolderState(
         first_name=context.user.first_name,
         active_memories=list_active_memories(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 from app.config import Settings, get_settings
@@ -131,18 +132,20 @@ def test_runtime_smoke_document_exists_with_required_sections_and_decision_text(
 def test_runtime_smoke_makes_no_real_telegram_api_call_or_webhook_registration():
     runtime_text = RUNTIME_PATH.read_text()
     config_text = CONFIG_PATH.read_text()
+    forbidden_modules = {"requests", "httpx", "urllib", "socket", "subprocess"}
+    forbidden_endpoints = {"setWebhook", "api.telegram.org"}
 
-    for forbidden in [
-        "requests",
-        "httpx",
-        "urllib",
-        "socket",
-        "setWebhook",
-        "api.telegram.org",
-        "subprocess",
-    ]:
+    for forbidden in forbidden_modules | forbidden_endpoints:
         assert forbidden not in runtime_text
+    for forbidden in forbidden_endpoints:
         assert forbidden not in config_text
+    imported_modules = set()
+    for node in ast.walk(ast.parse(config_text)):
+        if isinstance(node, ast.Import):
+            imported_modules.update(alias.name.split(".", 1)[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported_modules.add(node.module.split(".", 1)[0])
+    assert imported_modules.isdisjoint(forbidden_modules)
 
 
 def test_no_raw_token_or_env_secret_is_committed_in_81p_files():

@@ -60,6 +60,7 @@ def list_active_memories(*, session: Session, user_id: str, robot_id: str) -> li
             MemoryItem.user_id == user_id,
             MemoryItem.robot_id == robot_id,
             MemoryItem.status == "ACTIVE",
+            MemoryItem.memory_type != "PROJECT_CONTEXT",
         )
         .order_by(desc(MemoryItem.created_at))
     ).all()
@@ -72,6 +73,7 @@ def forget_active_memory(*, session: Session, user_id: str, robot_id: str, memor
             MemoryItem.user_id == user_id,
             MemoryItem.robot_id == robot_id,
             MemoryItem.status == "ACTIVE",
+            MemoryItem.memory_type != "PROJECT_CONTEXT",
         )
     )
     if memory is None:

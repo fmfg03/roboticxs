@@ -3,11 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
-from sqlalchemy import desc, select
-
 from app.flow_runtime import build_flow_response, create_task_and_run, persist_route_and_token, persist_safety_decision
 from app.memory_control import list_active_memories
-from app.models import ProposedMemory
+from app.memory_service import list_pending_proposals
 from app.reply_composer import compose_super_familiar_empty_reply, compose_super_familiar_reply
 from app.safety import evaluate_safety
 
@@ -75,15 +73,9 @@ def collect_super_familiar_context(*, context) -> SuperFamiliarContext:
         user_id=context.user.id,
         robot_id=context.robot.id,
     )
-    pending_memories = context.session.scalars(
-        select(ProposedMemory)
-        .where(
-            ProposedMemory.user_id == context.user.id,
-            ProposedMemory.robot_id == context.robot.id,
-            ProposedMemory.status == "PENDING",
-        )
-        .order_by(desc(ProposedMemory.created_at))
-    ).all()
+    pending_memories = list_pending_proposals(
+        session=context.session, user_id=context.user.id, robot_id=context.robot.id,
+    )
 
     family_targets: list[str] = []
     known_preferences: list[str] = []

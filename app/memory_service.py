@@ -22,8 +22,10 @@ def create_proposed_memory(
     proposed_content: str,
     source_text: str,
     importance: str,
+    expire_existing: bool = True,
 ) -> ProposedMemory:
-    expire_pending_proposals(session=session, user_id=user_id, robot_id=robot_id)
+    if expire_existing:
+        expire_pending_proposals(session=session, user_id=user_id, robot_id=robot_id)
     proposal = ProposedMemory(
         user_id=user_id,
         robot_id=robot_id,
@@ -45,6 +47,9 @@ def expire_pending_proposals(*, session: Session, user_id: str, robot_id: str) -
             ProposedMemory.user_id == user_id,
             ProposedMemory.robot_id == robot_id,
             ProposedMemory.status == "PENDING",
+            # Project imports have an explicit, versioned review lifecycle;
+            # later Telegram proposals must not silently expire that review.
+            ProposedMemory.memory_type != "PROJECT_CONTEXT",
         )
     ).all()
     for proposal in pending:
@@ -59,6 +64,7 @@ def get_latest_pending_proposal(*, session: Session, user_id: str, robot_id: str
             ProposedMemory.user_id == user_id,
             ProposedMemory.robot_id == robot_id,
             ProposedMemory.status == "PENDING",
+            ProposedMemory.memory_type != "PROJECT_CONTEXT",
         )
         .order_by(desc(ProposedMemory.created_at))
         .limit(1)
@@ -72,6 +78,7 @@ def list_pending_proposals(*, session: Session, user_id: str, robot_id: str) -> 
             ProposedMemory.user_id == user_id,
             ProposedMemory.robot_id == robot_id,
             ProposedMemory.status == "PENDING",
+            ProposedMemory.memory_type != "PROJECT_CONTEXT",
         )
         .order_by(desc(ProposedMemory.created_at))
     ).all()
@@ -84,12 +91,17 @@ def get_proposal_by_id(*, session: Session, user_id: str, robot_id: str, proposa
             ProposedMemory.id == proposal_id,
             ProposedMemory.user_id == user_id,
             ProposedMemory.robot_id == robot_id,
+            ProposedMemory.memory_type != "PROJECT_CONTEXT",
         )
         .limit(1)
     )
 
 
-def approve_proposal(*, session: Session, proposal: ProposedMemory) -> MemoryItem:
+def approve_proposal(*, session: Session, proposal: ProposedMemory, source: str = "telegram_text") -> MemoryItem:
+    if source not in {"telegram_text", "chatgpt_project"}:
+        raise ValueError("unsupported memory source")
+    if (proposal.memory_type == "PROJECT_CONTEXT") != (source == "chatgpt_project"):
+        raise ValueError("project context requires its explicit approval source")
     proposal.status = "APPROVED"
     proposal.decided_at = now_utc()
     memory = MemoryItem(
@@ -98,7 +110,7 @@ def approve_proposal(*, session: Session, proposal: ProposedMemory) -> MemoryIte
         memory_type=proposal.memory_type,
         content=proposal.proposed_content,
         display_label=display_label_for_memory_type(proposal.memory_type),
-        source="telegram_text",
+        source=source,
         status="ACTIVE",
         importance="high" if proposal.memory_type == "BOUNDARY_MEMORY" else "normal",
     )

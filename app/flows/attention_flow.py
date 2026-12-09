@@ -13,7 +13,8 @@ from app.file_intake_control import (
 )
 from app.flow_runtime import build_flow_response, create_task_and_run, persist_route_and_token, persist_safety_decision
 from app.memory_control import list_active_memories
-from app.models import ProposedMemory, Task, TaskRun
+from app.memory_service import list_pending_proposals
+from app.models import Task, TaskRun
 from app.reply_composer import compose_attention_summary_reply
 from app.safety import evaluate_safety
 from app.usage_reporting import build_usage_summary
@@ -140,15 +141,9 @@ def _build_attention_findings(*, context, current_task_id: str) -> list[Attentio
             )
         )
 
-    pending_memories = context.session.scalars(
-        select(ProposedMemory)
-        .where(
-            ProposedMemory.user_id == context.user.id,
-            ProposedMemory.robot_id == context.robot.id,
-            ProposedMemory.status == "PENDING",
-        )
-        .order_by(desc(ProposedMemory.created_at))
-    ).all()
+    pending_memories = list_pending_proposals(
+        session=context.session, user_id=context.user.id, robot_id=context.robot.id,
+    )
     if pending_memories:
         findings.append(
             AttentionFinding(
