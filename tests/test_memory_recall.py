@@ -292,3 +292,145 @@ def test_audit_and_backup_have_no_imported_memory_content(store):
     with closing(sqlite3.connect(migrated["backup_path"])) as connection:
         assert connection.execute("SELECT COUNT(*) FROM memory_items").fetchone()[0] == 0
     assert activation.schema_state(migrated["backup_path"])["new_tables_present"] == []
+
+
+# CHATTY-MEMORY-E2E-001: reader-side daily-proof acceptance.
+# These tests use an injected clock and synthetic receipt callbacks. They do
+# not authenticate OAuth, revoke a gateway window or evaluate ChatGPT routing.
+@pytest.mark.parametrize(("kind", "key", "terms"), [
+    ("core", "daily-preference", "preferencia reportes"),
+    ("episodic", "daily-episode", "acuerdo reunion"),
+    ("semantic", "daily-fact", "plazo inscripcion"),
+    ("procedural", "daily-process", "procedimiento captura"),
+    ("resource", "daily-resource", "manual afiliacion"),
+    ("knowledge_vault", "daily-vault", "criterios competicion"),
+])
+def test_daily_all_types_provenance_repeated_reads_and_absolute_expiry(store, kind, key, terms):
+    service, now, _ = store
+    sources = [source(key)]
+    if kind == "resource":
+        sources = [source(key, kind="document", reference="fixtures/manual-afiliacion.md")]
+    if kind == "knowledge_vault":
+        sources.append(source(key + "-secondary", kind="knowledge_reference"))
+    prepared = packet(key, kind, terms, f"Dato sintetico de {key}.", [], sources)
+    approved = publish(service, prepared, grant=False)
+    start = now[0]
+    end = start + 86400
+    daily = ContextService(str(service.db.engine.url), binding(), clock=lambda: now[0], daily_access=True)
+    issued = []
+
+    def issue(allowed):
+        receipt_id = f"receipt_daily_fixture_{len(issued) + 1}"
+        issued.append((allowed, receipt_id))
+        return receipt_id
+
+    def fresh_proof():
+        return {
+            **request(daily, terms, expires=min(now[0] + 3600, end)),
+            "window_expires_at": end,
+        }
+
+    def assert_denied(proof):
+        result = daily.read(proof, issue)
+        assert issued[-1][0] is False
+        assert result == {
+            "status": "ACCESS_DENIED",
+            "matches": [],
+            "zaubern_attempt_receipt_id": issued[-1][1],
+        }
+
+    try:
+        initial_proof = fresh_proof()
+        for offset in (0, 6 * 3600, 23 * 3600, 86400 - 1):
+            now[0] = start + offset
+            if offset == 6 * 3600:
+                assert_denied(initial_proof)
+            proof = fresh_proof()
+            assert proof["window_expires_at"] == end
+            assert proof["session_id"] == initial_proof["session_id"]
+            result = daily.read(proof, issue)
+            assert result["status"] == "OK"
+            assert issued[-1][0] is True
+            assert result["zaubern_attempt_receipt_id"] == issued[-1][1]
+            assert result["matches"] == [{
+                "memory_type": kind,
+                "title": prepared["title"],
+                "content": prepared["content"],
+                "revision": 1,
+                "content_sha256": approved["content_sha256"],
+                "sources": sources,
+            }]
+        now[0] = end
+        assert_denied(fresh_proof())
+        assert [allowed for allowed, _ in issued] == [True, False, True, True, True, False]
+        assert len({identifier for _, identifier in issued}) == len(issued)
+    finally:
+        daily.close()
+
+
+def test_daily_reader_excludes_unapproved_superseded_and_forgotten_records(store):
+    service, now, _ = store
+    first = packet("daily-target", title="Validacion bosque", content="Revision antigua.",
+                   labels=[], sources=[source("daily-target")])
+    replacement = {**first, "content": "Revision vigente."}
+    publish(service, first, grant=False)
+    approved = publish(service, replacement, grant=False, version=1)
+    service.propose(packet("daily-proposal", title="Validacion bosque", content="Borrador privado.",
+                           labels=[]), operation_id="daily-proposal-only")
+    other = packet("daily-other", title="Manual refugio", content="Registro independiente.",
+                   labels=[], sources=[source("daily-other")])
+    publish(service, other, grant=False)
+    daily = ContextService(str(service.db.engine.url), binding(), clock=lambda: now[0], daily_access=True)
+
+    def read(question):
+        return daily.read({
+            **request(daily, question),
+            "window_expires_at": now[0] + 86400,
+        }, receipt)
+
+    try:
+        result = read("validacion bosque")
+        assert result["status"] == "OK"
+        assert [hit["content"] for hit in result["matches"]] == [replacement["content"]]
+        assert result["matches"][0]["revision"] == 2
+        assert result["matches"][0]["content_sha256"] == approved["content_sha256"]
+        service.forget("daily-target", operation_id="daily-forget")
+        removed = read("validacion bosque")
+        assert removed["status"] in {"NO_MATCH", "ACCESS_DENIED"}
+        assert removed["matches"] == []
+        unrelated = read("manual refugio")
+        assert unrelated["status"] == "OK"
+        assert [hit["content"] for hit in unrelated["matches"]] == [other["content"]]
+        missing = read("meteorologia saturno")
+        assert missing["status"] == "NO_MATCH"
+        assert missing["matches"] == []
+    finally:
+        daily.close()
+
+
+def test_daily_reader_expiry_while_receipt_is_issued_fails_closed(store):
+    service, now, _ = store
+    publish(service, packet(), grant=False)
+    daily = ContextService(str(service.db.engine.url), binding(), clock=lambda: now[0], daily_access=True)
+    end = now[0] + 86400
+    now[0] = end - 1
+    proof = {**request(daily, expires=end), "window_expires_at": end}
+    decisions = []
+
+    def issue(allowed):
+        decisions.append(allowed)
+        now[0] = end
+        return receipt(allowed)
+
+    try:
+        with pytest.raises(ContextError, match="INVALID_RECEIPT"):
+            daily.read(proof, lambda allowed: "missing")
+        result = daily.read(proof, issue)
+        assert decisions == [True, False]
+        assert result == {
+            "status": "ACCESS_DENIED",
+            "matches": [],
+            "zaubern_attempt_receipt_id": RECEIPTS[1],
+        }
+    finally:
+        daily.close()
